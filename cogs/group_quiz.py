@@ -245,8 +245,8 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
         try:
             if self.llm_service:
                 available_providers = self.llm_service.get_available_providers()
-            if not provider and available_providers:
-                provider = available_providers[0]  # Use first available if none specified
+            if available_providers and (provider or "").lower() not in available_providers:
+                provider = self.llm_service.default_provider
         except Exception as e:
             logger.warning(f"Error getting available providers: {e}")
             # Fallback to the provided provider
@@ -275,8 +275,12 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                     provider=used_provider
                 )
                 
+                if not generated_questions:
+                    raise ValueError(f"{used_provider} generated no questions")
+                
                 # Add generated questions to our collection
                 questions.extend(generated_questions)
+                provider_info = {"provider_name": used_provider}
                 
                 # If we have enough questions, exit the loop
                 if len(questions) >= question_count:
@@ -297,6 +301,9 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                         category=category or "general",
                         provider=used_provider
                     )
+                    
+                    if not more_questions:
+                        raise ValueError(f"{used_provider} generated no further questions")
                     
                     # Add the additional questions
                     questions.extend(more_questions)
@@ -319,7 +326,6 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                     current_index = available_providers.index(used_provider) if used_provider in available_providers else -1
                     next_index = (current_index + 1) % len(available_providers)
                     used_provider = available_providers[next_index]
-                    provider_info = {"provider_name": used_provider}
                     logger.info(f"Switching to provider: {used_provider} for next attempt")
         
         # If we still don't have enough questions, adjust the question count to match what we have

@@ -611,8 +611,8 @@ class HelpCog(BaseCog):
         embed.add_field(
             name="🔗 Useful Links",
             value=(
-                "• [Getting Started Guide](https://github.com/anthropics/claude-code/issues)\n"
-                "• [Command Reference](https://docs.anthropic.com/en/docs/claude-code)\n"
+                "• [Getting Started Guide](https://github.com/JadenRazo/Quiz-Bot#setup)\n"
+                "• [Command Reference](https://github.com/JadenRazo/Quiz-Bot#readme)\n"
                 "• Join our support server for help!"
             ),
             inline=False

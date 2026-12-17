@@ -130,9 +130,8 @@ Output ONLY the JSON list, starting with '[' and ending with ']'. No extra text.
 class OpenAIConfig(BaseModel):
     """Configuration for OpenAI LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY"))
-    model: str = Field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4-turbo-preview"))
-    temperature: float = Field(default=0.7, ge=0, le=1)
-    max_tokens: int = Field(default=2048, gt=0)
+    model: str = Field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-6.2-sol"))
+    max_tokens: int = Field(default=16000, gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):
@@ -143,9 +142,8 @@ class OpenAIConfig(BaseModel):
 class AnthropicConfig(BaseModel):
     """Configuration for Anthropic LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY"))
-    model: str = Field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-3-opus-20240229"))
-    temperature: float = Field(default=0.7, ge=0, le=1)
-    max_tokens: int = Field(default=2048, gt=0)
+    model: str = Field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-opus-5-5"))
+    max_tokens: int = Field(default=16000, gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):
@@ -156,9 +154,8 @@ class AnthropicConfig(BaseModel):
 class GoogleAIConfig(BaseModel):
     """Configuration for Google AI LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("GOOGLE_AI_API_KEY"))
-    model: str = Field(default_factory=lambda: os.getenv("GOOGLE_MODEL", "gemini-1.5-flash-latest"))
-    temperature: float = Field(default=0.7, ge=0, le=1)
-    max_tokens: int = Field(default=4096, gt=0)
+    model: str = Field(default_factory=lambda: os.getenv("GOOGLE_MODEL", "gemini-3.8-flash"))
+    max_tokens: int = Field(default=16000, gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):
@@ -172,8 +169,6 @@ class LLMConfig(BaseModel):
     openai: OpenAIConfig = Field(default_factory=OpenAIConfig)
     anthropic: AnthropicConfig = Field(default_factory=AnthropicConfig)
     google: GoogleAIConfig = Field(default_factory=GoogleAIConfig)
-    default_temperature: float = Field(default=0.7, ge=0, le=1)
-    default_max_tokens: int = Field(default=2048, gt=0)
     
     def get_config_for_provider(self, provider: str) -> Union[OpenAIConfig, AnthropicConfig, GoogleAIConfig]:
         """Get the configuration for a specific provider."""

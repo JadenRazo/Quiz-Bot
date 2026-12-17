@@ -7,10 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Tests that run all three LLM providers through their real SDKs against a local HTTP server
 
 ### Fixed
+- Placeholder API keys in `env.example`, which the bot treated as real keys
+- OpenAI requests, which failed on every call with the installed SDK version
+- `/quiz start`, reaction scoring, question timers and the results screen
+- Answers that no longer matched their option after dates were removed
+- Failed generation starting a quiz with a placeholder question instead of reporting the failure
+- Two quick correct answers both scoring and skipping a question
+- Group quizzes staying on a provider that keeps failing
+- Short-answer quizzes, which could not be generated; only correct typed answers now count
 
 ### Changed
+- Moved Gemini calls to the `google-genai` SDK and updated the default models
+- Removed the temperature setting, which current OpenAI and Anthropic models reject
+- Python 3.11 is now the minimum version
+
+### Removed
+- `LLMService.generate_questions`, which the bot did not use
 
 
 ## [1.1.0] - 2025-05-25
