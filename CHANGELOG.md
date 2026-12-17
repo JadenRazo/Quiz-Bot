@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `OPENAI_MAX_TOKENS`, `ANTHROPIC_MAX_TOKENS`, `GOOGLE_MAX_TOKENS` and `LLM_REQUEST_TIMEOUT` settings
 - Tests that run all three LLM providers through their real SDKs against a local HTTP server
 
 ### Fixed
@@ -17,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Failed generation starting a quiz with a placeholder question instead of reporting the failure
 - Two quick correct answers both scoring and skipping a question
 - Group quizzes staying on a provider that keeps failing
+- `/quiz stop` not canceling a quiz whose questions are still being generated
+- Slash command quizzes ending after 15 minutes without an answer
+- The cleanup of expired quizzes stopping for good when quizzes changed while it ran
 - Short-answer quizzes, which could not be generated; only correct typed answers now count
 
 ### Changed
@@ -25,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python 3.11 is now the minimum version
 
 ### Removed
-- `LLMService.generate_questions`, which the bot did not use
+- `LLMService.generate_questions`, which the bot did not use, and `LLMService.generate_quiz_questions`, which never worked
 
 
 ## [1.1.0] - 2025-05-25

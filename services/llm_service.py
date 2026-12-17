@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
@@ -14,7 +15,7 @@ from utils.errors import APIError, ConfigurationError
 logger = logging.getLogger("bot.llm")
 
 # Seconds to wait for one reply, including the SDK's own retries
-REQUEST_TIMEOUT = 120
+REQUEST_TIMEOUT = float(os.getenv("LLM_REQUEST_TIMEOUT") or 300)
 
 SYSTEM_PROMPT = "You are a helpful educational assistant that creates quiz questions."
 

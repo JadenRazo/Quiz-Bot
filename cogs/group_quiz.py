@@ -245,7 +245,8 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
         try:
             if self.llm_service:
                 available_providers = self.llm_service.get_available_providers()
-            if available_providers and (provider or "").lower() not in available_providers:
+            provider = (provider or "").lower()
+            if available_providers and provider not in available_providers:
                 provider = self.llm_service.default_provider
         except Exception as e:
             logger.warning(f"Error getting available providers: {e}")
@@ -257,7 +258,7 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
         
         questions = []
         used_provider = provider
-        provider_info = {"provider_name": provider}
+        contributors = []  # Providers whose questions are used
         
         # Try multiple attempts to generate questions
         for attempt in range(1, max_attempts + 1):
@@ -280,7 +281,8 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                 
                 # Add generated questions to our collection
                 questions.extend(generated_questions)
-                provider_info = {"provider_name": used_provider}
+                if used_provider not in contributors:
+                    contributors.append(used_provider)
                 
                 # If we have enough questions, exit the loop
                 if len(questions) >= question_count:
@@ -395,7 +397,7 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
         for i, q in enumerate(sorted_questions):
             q.question_id = i
             
-        return sorted_questions, provider_info
+        return sorted_questions, {"provider_name": ", ".join(contributors)}
         
     @trivia_group.command(name="start", description="Start a new group trivia quiz on a specific topic")
     @app_commands.describe(
@@ -1568,7 +1570,7 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
             # Get provider info from session or use defaults
             provider_name = "Unknown"
             if hasattr(session, 'provider_info') and session.provider_info:
-                provider_name = session.provider_info.get("provider_name", "Unknown").capitalize()
+                provider_name = session.provider_info.get("provider_name", "Unknown").title()
             
             # Get final statistics
             quiz_stats = {

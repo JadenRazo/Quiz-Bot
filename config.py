@@ -131,7 +131,7 @@ class OpenAIConfig(BaseModel):
     """Configuration for OpenAI LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY"))
     model: str = Field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-6.2-sol"))
-    max_tokens: int = Field(default=16000, gt=0)
+    max_tokens: int = Field(default_factory=lambda: int(os.getenv("OPENAI_MAX_TOKENS") or 16000), gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):
@@ -143,7 +143,7 @@ class AnthropicConfig(BaseModel):
     """Configuration for Anthropic LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY"))
     model: str = Field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-opus-5-5"))
-    max_tokens: int = Field(default=16000, gt=0)
+    max_tokens: int = Field(default_factory=lambda: int(os.getenv("ANTHROPIC_MAX_TOKENS") or 16000), gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):
@@ -155,7 +155,7 @@ class GoogleAIConfig(BaseModel):
     """Configuration for Google AI LLM service."""
     api_key: Optional[str] = Field(default_factory=lambda: os.getenv("GOOGLE_AI_API_KEY"))
     model: str = Field(default_factory=lambda: os.getenv("GOOGLE_MODEL", "gemini-3.8-flash"))
-    max_tokens: int = Field(default=16000, gt=0)
+    max_tokens: int = Field(default_factory=lambda: int(os.getenv("GOOGLE_MAX_TOKENS") or 16000), gt=0)
     
     @validator('api_key', pre=True, always=True)
     def validate_api_key(cls, v):

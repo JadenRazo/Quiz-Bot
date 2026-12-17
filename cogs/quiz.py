@@ -34,7 +34,7 @@ class QuizCog(BaseCog, name="Quiz"):
         self.active_quizzes: Dict[tuple[int, int], ActiveQuiz] = {}  # (guild_id, channel_id) -> ActiveQuiz
         self.user_settings: Dict[int, Dict] = {}  # user_id -> settings
         self.session_recovery_data = {}  # For recovery after bot restarts
-        self.starting = {}  # (guild_id, channel_id) -> context of a quiz that is being generated
+        self.starting = {}  # (guild_id, channel_id) -> (host_id, task) of a quiz that is being generated
         
         # Configuration will be set by set_context
         self.quiz_config = None
@@ -102,12 +102,13 @@ class QuizCog(BaseCog, name="Quiz"):
     async def cleanup_expired_quizzes(self):
         """Clean up expired quizzes."""
         current_time = time.time()
-        expired_sessions = []
+        expired_quizzes = []
         
-        for (guild_id, channel_id), quiz in self.active_quizzes.items():
+        # Copy the items, because quizzes can start or end while a message is sent below
+        for (guild_id, channel_id), quiz in list(self.active_quizzes.items()):
             # Check if the quiz is finished
             if quiz.is_finished: 
-                expired_sessions.append((guild_id, channel_id))
+                expired_quizzes.append(quiz)
                 if quiz.timer_task:
                     quiz.timer_task.cancel()
                 continue
@@ -116,7 +117,7 @@ class QuizCog(BaseCog, name="Quiz"):
             inactive_time = current_time - quiz.last_activity_time
             if inactive_time > 1800:  # 30 minutes of inactivity
                 self.logger.info(f"Quiz in guild {guild_id}, channel {channel_id} abandoned due to inactivity (last activity: {inactive_time/60:.1f} minutes ago)")
-                expired_sessions.append((guild_id, channel_id))
+                expired_quizzes.append(quiz)
                 if quiz.timer_task:
                     quiz.timer_task.cancel()
                 
@@ -132,16 +133,14 @@ class QuizCog(BaseCog, name="Quiz"):
                 
             # Check if it's been running too long (1 hour max total time)
             if (current_time - quiz.start_time) > 3600:  # 1 hour timeout
-                expired_sessions.append((guild_id, channel_id))
+                expired_quizzes.append(quiz)
                 if quiz.timer_task:
                     quiz.timer_task.cancel()
         
         # Remove all expired sessions
-        for session_key in expired_sessions:
-            if session_key in self.active_quizzes:
-                del self.active_quizzes[session_key]
-                guild_id, channel_id = session_key
-                self.logger.info(f"Cleaned up expired quiz in guild {guild_id}, channel {channel_id}")
+        for quiz in expired_quizzes:
+            if self._remove_session(quiz):
+                self.logger.info(f"Cleaned up expired quiz in guild {quiz.guild_id}, channel {quiz.channel_id}")
     
     @cleanup_expired_quizzes.before_loop
     async def before_cleanup(self):
@@ -279,13 +278,17 @@ class QuizCog(BaseCog, name="Quiz"):
         # Validate provider
         available_providers = llm_service.get_available_providers()
         if provider not in available_providers:
-            providers_list = ", ".join(f"`{p}`" for p in available_providers)
+            if available_providers:
+                providers_list = ", ".join(f"`{p}`" for p in available_providers)
+                message = f"❌ Invalid LLM provider. Available providers: {providers_list}"
+            else:
+                message = "❌ No LLM providers are available. Please configure at least one API key."
             if isinstance(ctx, discord.Interaction):
                 async with ctx.channel.typing():
-                    await ctx.followup.send(f"❌ Invalid LLM provider. Available providers: {providers_list}")
+                    await ctx.followup.send(message)
             else:
                 async with ctx.typing():
-                    await ctx.send(f"❌ Invalid LLM provider. Available providers: {providers_list}")
+                    await ctx.send(message)
             return
         
         # Validate template
@@ -301,18 +304,20 @@ class QuizCog(BaseCog, name="Quiz"):
                     await ctx.send(f"❌ Invalid template. Available templates: {templates_list}")
             return
         
-        # Reserve the channel, because generating questions can take a while
-        self.starting[session_key] = ctx
-        try:
-            await self._generate_and_start(
+        # Reserve the channel, because generating questions can take a while,
+        # and run it as a task, so that /quiz stop can cancel it
+        task = asyncio.create_task(
+            self._generate_and_start(
                 ctx, topic, question_count, difficulty, question_type, provider, category, template, is_private
             )
-        except Exception as e:
+        )
+        self.starting[session_key] = (ctx.author.id, task)
+        await asyncio.wait({task})
+        if self.starting.get(session_key) == (ctx.author.id, task):
+            del self.starting[session_key]
+        if not task.cancelled() and task.exception():
             # Discord errors can contain interaction tokens, so never log their text
-            self.logger.error(f"Could not report on the quiz start: {type(e).__name__}")
-        finally:
-            if self.starting.get(session_key) is ctx:
-                del self.starting[session_key]
+            self.logger.error(f"Could not report on the quiz start: {type(task.exception()).__name__}")
     
     async def _generate_and_start(
         self, ctx, topic, question_count, difficulty, question_type, provider, category, template, is_private
@@ -334,6 +339,7 @@ class QuizCog(BaseCog, name="Quiz"):
             async with ctx.typing():
                 generating_msg = await ctx.send(embed=generating_embed)
         
+        quiz = None
         try:
             # Generate questions
             questions = await quiz_generator.generate_quiz(
@@ -345,9 +351,6 @@ class QuizCog(BaseCog, name="Quiz"):
                 provider=provider,
                 category=category
             )
-            
-            if self.starting.get((ctx.guild.id if ctx.guild else 0, ctx.channel.id)) is not ctx:
-                return  # Stopped while the questions were being generated
             
             if not questions:
                 await generating_msg.edit(
@@ -399,13 +402,18 @@ class QuizCog(BaseCog, name="Quiz"):
             if self.active_quizzes.get(session_key) is quiz:
                 await self._send_question(ctx, quiz)
             
+        except asyncio.CancelledError:
+            # Stopped while the questions were being generated
+            await generating_msg.edit(
+                embed=create_embed(title="🛑 Quiz Canceled", description=f"Quiz on **{topic}** was stopped.", color=Color.red())
+            )
+            raise
         except Exception as e:
             # Discord errors can contain interaction tokens, so never log or show their text
             self.logger.error(f"Error starting quiz: {type(e).__name__}")
             # Clean up first, because reporting the error can fail too
-            session_key = (ctx.guild.id if ctx.guild else 0, ctx.channel.id)
-            self.active_quizzes.pop(session_key, None)
-            self.session_recovery_data.pop(session_key, None)
+            if quiz:
+                self._remove_session(quiz)
             try:
                 await generating_msg.edit(
                     embed=create_embed(
@@ -452,7 +460,7 @@ class QuizCog(BaseCog, name="Quiz"):
             return
         
         # Check permissions
-        host_id = quiz.host_id if quiz else starting.author.id
+        host_id = quiz.host_id if quiz else starting[0]
         if ctx.author.id != host_id and not ctx.author.guild_permissions.manage_messages:
             async with ctx.typing():
                 await ctx.send("❌ Only the quiz host or moderators can stop the quiz.")
@@ -460,6 +468,7 @@ class QuizCog(BaseCog, name="Quiz"):
         
         if not quiz:
             del self.starting[session_key]
+            starting[1].cancel()
             async with ctx.typing():
                 await ctx.send("🛑 Quiz canceled.")
             return
@@ -680,8 +689,10 @@ class QuizCog(BaseCog, name="Quiz"):
         quiz.current_question_start_time = time.time()
         
         # Start the timer before adding reactions, because answers can arrive while they are added
+        # Slash command contexts expire after 15 minutes, so later messages go to the channel
+        timer_ctx = ctx if quiz.is_private else getattr(ctx, 'channel', ctx)
         quiz.timer_task = asyncio.create_task(
-            self._question_timer(ctx, quiz, quiz.timeout)
+            self._question_timer(timer_ctx, quiz, quiz.timeout)
         )
         quiz.accepting_answers = True
         

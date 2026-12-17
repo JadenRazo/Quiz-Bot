@@ -121,6 +121,7 @@ def api(monkeypatch):
 def service(monkeypatch):
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_AI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "openai")
     keys = {"openai": "test-key", "anthropic": "test-key", "google": "test-key"}
     return LLMService(api_keys=keys, config=load_config().llm)
 
@@ -173,6 +174,14 @@ async def test_empty_reply_is_an_error(api, service, provider):
 
     with pytest.raises(APIError, match="returned no text"):
         await service.generate_raw_text("Say hello", provider)
+
+
+def test_reply_limit_can_be_set(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_MAX_TOKENS", "8192")
+    monkeypatch.setenv("OPENAI_MAX_TOKENS", "")
+
+    assert load_config().llm.anthropic.max_tokens == 8192
+    assert load_config().llm.openai.max_tokens == 16000
 
 
 async def test_provider_names_ignore_case(service):
@@ -505,19 +514,64 @@ async def test_stop_while_starting_does_not_send_a_question(start, cog, channel)
 async def test_stop_while_generating_cancels_the_quiz(start, service, cog, channel, monkeypatch):
     stopper = MagicMock(spec=commands.Context, guild=channel.guild, channel=channel)
     stopper.author = MagicMock(spec=discord.Member, id=5)
+    message = MagicMock(spec=discord.Message, id=99)
+    requested, canceled = asyncio.Event(), asyncio.Event()
 
-    async def stop_meanwhile(*args):
-        await cog.quiz_stop.callback(cog, stopper)
-        return TAGGED_QUESTION
+    async def stall(*args):
+        requested.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            canceled.set()
+            raise
 
-    monkeypatch.setattr(service.get_provider("anthropic"), "_complete", stop_meanwhile)
+    monkeypatch.setattr(service.get_provider("anthropic"), "_complete", stall)
+    starting = asyncio.create_task(start(question_count=1, message=message))
+    await requested.wait()
+
+    await cog.quiz_stop.callback(cog, stopper)
+    _, quiz = await starting
+
+    assert canceled.is_set()
+    assert quiz is None
+    assert cog.starting == {}
+    assert "canceled" in stopper.send.await_args.args[0]
+    assert message.edit.await_args.kwargs["embed"].title == "🛑 Quiz Canceled"
+
+
+async def test_start_without_any_provider_says_so(start, service):
+    service._configs.clear()
 
     ctx, quiz = await start(question_count=1)
 
     assert quiz is None
-    assert cog.starting == {}
-    assert "canceled" in stopper.send.await_args.args[0]
-    assert sent_titles(ctx) == ["🤔 Generating Quiz Questions..."]
+    assert "No LLM providers are available" in ctx.send.await_args.args[0]
+
+
+async def test_timeouts_go_to_the_channel_not_the_command(start, cog, channel):
+    cog.quiz_config = cog.quiz_config.model_copy(update={"default_timeout": 1})
+
+    ctx, quiz = await start((200, anthropic_reply(TAGGED_QUESTION)), question_count=1)
+    await quiz.timer_task
+
+    assert sent_titles(channel) == ["⏰ Time's Up!", "🏁 Quiz Complete!"]
+    assert ctx.send.await_count == 2
+
+
+async def test_cleanup_survives_a_quiz_starting_meanwhile(cog, channel):
+    question = Question(0, "Question?", "DNS", options=["ARP", "DNS"])
+    idle, new = ActiveQuiz(1, 2, 3, "DNS", [question]), ActiveQuiz(1, 4, 3, "DNS", [question])
+    idle.last_activity_time = 0
+    cog.active_quizzes[(1, 2)] = idle
+
+    async def start_meanwhile(*args):
+        cog.active_quizzes[(1, 4)] = new
+
+    channel.send.side_effect = start_meanwhile
+
+    await cog.cleanup_expired_quizzes.coro(cog)
+
+    assert cog.active_quizzes == {(1, 4): new}
 
 
 async def test_first_message_failure_is_not_logged_verbatim(start, cog, caplog):
@@ -565,7 +619,8 @@ API_ERROR = (400, {"error": {"message": "bad request", "code": 400}})
 async def test_group_quiz_switches_provider_after_failures(api, generate_group_quiz):
     api.replies += [API_ERROR] * 4 + [(200, anthropic_reply(TAGGED_QUESTION))]
 
-    questions, info = await generate_group_quiz(1, "openai")
+    # A name in another case must not make the bot try the failing provider again.
+    questions, info = await generate_group_quiz(1, "OpenAI")
 
     assert [question.answer for question in questions] == ["DNS"]
     assert info == {"provider_name": "anthropic"}
@@ -579,7 +634,7 @@ async def test_group_quiz_switches_provider_for_missing_questions(api, generate_
     questions, info = await generate_group_quiz(5, "openai")
 
     assert len(questions) == 5
-    assert info == {"provider_name": "anthropic"}
+    assert info == {"provider_name": "openai, anthropic"}
 
 
 async def test_group_quiz_credits_the_provider_of_its_questions(api, generate_group_quiz):

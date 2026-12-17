@@ -325,7 +325,9 @@ The bot supports multiple LLM providers:
 2. **Anthropic** - Uses Claude models
 3. **Google AI** - Uses Gemini models
 
-Set `OPENAI_MODEL`, `ANTHROPIC_MODEL` or `GOOGLE_MODEL` to change the model each one uses.
+Set `OPENAI_MODEL`, `ANTHROPIC_MODEL` or `GOOGLE_MODEL` to change the model each one uses. Older models can reject the default reply limit of 16000 tokens. For those, lower `OPENAI_MAX_TOKENS`, `ANTHROPIC_MAX_TOKENS` or `GOOGLE_MAX_TOKENS`.
+
+If large quizzes time out, raise `LLM_REQUEST_TIMEOUT` (seconds per request, 300 by default).
 
 To specify which provider to use for a quiz:
 ```
