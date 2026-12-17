@@ -80,6 +80,8 @@ class ActiveQuiz:
         self.llm_provider = llm_provider
         self.is_private = is_private
         self.timer_task = None
+        # True from when a question is sent until it is answered correctly or times out
+        self.accepting_answers = False
         self.questions_asked = 0
         self.questions_answered = 0
         self.correct_answers = 0

@@ -206,6 +206,24 @@ REQUIRED FORMAT:
 
 Repeat for all {num_questions} questions.""",
 
+    "short_answer": """You are an expert quiz creator. Generate {num_questions} short-answer questions about '{topic}' at {difficulty} level.
+
+RULES:
+- Each question must have exactly one correct answer of one to three words
+- Players type the answer, so avoid answers with several common spellings
+- The question must not contain the answer
+
+FORMAT REQUIREMENTS:
+- Use the exact XML-like tags below
+- NO text outside the tags
+
+REQUIRED FORMAT:
+<QUESTION>Question about {topic}</QUESTION>
+<CORRECT>The answer only</CORRECT>
+<EXPLANATION>Why the answer is correct</EXPLANATION>
+
+Repeat for all {num_questions} questions.""",
+
     "challenge": """You are an elite expert crafting challenge-level questions. Generate {num_questions} advanced multiple-choice questions about '{topic}' at {difficulty} level.
 
 CHALLENGE PRINCIPLES:
@@ -327,8 +345,8 @@ class PromptManager:
         Always returns a valid, non-empty prompt string.
         """
         # Determine the key based on type
-        if question_type == "true_false":
-            key = "true_false"
+        if question_type in ("true_false", "short_answer"):
+            key = question_type
         else:
             key = quiz_type.lower()
         
@@ -527,6 +545,8 @@ class QuizGenerator:
             List of Question objects
         """
         self.correct_answer_positions = [] # Reset for new quiz
+        if quiz_type == "true_false":
+            question_type = "true_false"
 
         # Determine defaults
         effective_provider = provider if provider is not None else self.llm_service.default_provider
@@ -614,22 +634,15 @@ class QuizGenerator:
         # Final check and logging
         if len(all_questions) < effective_num_questions:
             logger.error(f"Failed to generate the required {effective_num_questions} questions for '{topic}' after {max_retries} attempts. Generated {len(all_questions)}.")
-            # If absolutely no questions generated, return error placeholder
-            if not all_questions:
+            # If absolutely no questions generated, try once more with a simpler multiple-choice prompt
+            if not all_questions and (quiz_type == "trivia" or question_type == "multiple_choice"):
                  return await self._handle_generation_failure(
                     topic, effective_num_questions, effective_difficulty, effective_provider, f"Failed after {max_retries} attempts"
                 )
         else:
             logger.info(f"Successfully generated {len(all_questions)} questions for '{topic}'.")
         
-        # Apply post-processing to clean up any revealing information from options
-        cleaned_questions = []
-        for question in all_questions[:effective_num_questions]:
-            cleaned_question = self._remove_revealing_information(question)
-            cleaned_questions.append(cleaned_question)
-        
-        logger.info(f"Post-processed {len(cleaned_questions)} questions to remove revealing information.")
-        return cleaned_questions
+        return all_questions[:effective_num_questions]
 
     async def _generate_questions_tagged_format(
         self,
@@ -744,6 +757,9 @@ class QuizGenerator:
                     continue
                 
                 question_text = question_match.group(1).strip()
+                if not question_text:
+                    logger.warning(f"Empty question text in block #{i+1}")
+                    continue
                 
                 # Extract correct answer indicator
                 correct_match = re.search(r'<CORRECT>(.*?)</CORRECT>', block, re.DOTALL)
@@ -775,33 +791,12 @@ class QuizGenerator:
                         logger.warning(f"Could not determine correct answer for: {question_text[:50]}...")
                         continue
                     
-                    # Randomize the position of the correct answer and options
-                    if len(option_matches) >= 2:  # Only randomize if we have at least 2 options
-                        # Get all options
-                        all_options = list(option_matches.values())
-                        
-                        # Remove the correct answer from the list if it's there
-                        if correct_answer in all_options:
-                            all_options.remove(correct_answer)
-                        
-                        # Randomize remaining options
-                        random.shuffle(all_options)
-                        
-                        # Insert the correct answer at a random position
-                        correct_position = random.randint(0, min(3, len(all_options)))
-                        all_options.insert(correct_position, correct_answer)
-                        
-                        # Take first 4 options or pad if needed
-                        options = all_options[:4]
-                        
-                        # Ensure we have exactly 4 options for multiple choice
-                        while len(options) < 4:
-                            options.append(f"Missing option {len(options) + 1}")
-                    else:
-                        # Fallback if we couldn't randomize
-                        options = list(option_matches.values())
-                        while len(options) < 4:
-                            options.append(f"Missing option {len(options) + 1}")
+                    if len(option_matches) < 4:
+                        logger.warning(f"Skipping question with missing options: {question_text[:50]}...")
+                        continue
+                    
+                    options = list(option_matches.values())
+                    random.shuffle(options)
                 
                 # Handle true/false questions
                 elif question_type == "true_false":
@@ -810,6 +805,14 @@ class QuizGenerator:
                         logger.warning(f"Invalid true/false value: {correct_answer}")
                         continue
                     options = ["TRUE", "FALSE"]
+                
+                # Short answers are typed, so there are no options
+                elif question_type == "short_answer":
+                    if "<OPTION_" in block:
+                        logger.warning(f"Skipping question with options: {question_text[:50]}...")
+                        continue
+                    correct_answer = correct_indicator
+                    options = []
                 else:
                     logger.warning(f"Unsupported question type: {question_type}")
                     continue
@@ -826,12 +829,18 @@ class QuizGenerator:
                     question_id=i,
                     question=truncate_content(question_text, "question"),
                     options=[truncate_content(opt, "choice") for opt in options],
-                    answer=truncate_content(correct_answer, "answer"),
+                    answer=truncate_content(correct_answer, "choice" if options else "answer"),
                     explanation=truncate_content(explanation, "explanation"),
                     category=truncate_content(category, "category"),
                     difficulty=truncate_content(difficulty, "category"),
                     question_type=question_type
                 )
+                question = self._remove_revealing_information(question)
+                
+                # Cleaning or truncation can leave an empty answer or two identical options
+                if not question.answer or "" in question.options or len(set(question.options)) != len(question.options):
+                    logger.warning(f"Skipping question with ambiguous options: {question_text[:50]}...")
+                    continue
                 
                 questions.append(question)
             
@@ -923,18 +932,8 @@ The answer will be randomized when presented to the user.
         except Exception as fallback_err:
             logger.critical(f"Final fallback generation attempt failed catastrophically: {fallback_err}", exc_info=True)
 
-        # If everything fails, return a single error placeholder question
-        logger.error(f"All generation attempts failed for topic '{topic}'. Returning error placeholder.")
-        error_q = Question(
-            question_id=0,
-            question=f"Failed to generate quiz question for {topic}. (Reason: {reason})",
-            options=["Error", "-", "-", "-"],
-            answer="Error",
-            explanation=f"Quiz generation failed due to: {reason}. Please try again later or contact an admin.",
-            difficulty=difficulty,
-            category=topic
-        )
-        return [error_q]
+        logger.error(f"All generation attempts failed for topic '{topic}'.")
+        return []
 
     # Keep other methods like _generate_questions_text_format, _validate_and_create_questions, etc.
     # for backward compatibility
@@ -1016,12 +1015,8 @@ The answer will be randomized when presented to the user.
         # Update the question with cleaned options
         question.options = cleaned_options
         
-        # Make sure the correct_answer matches the cleaned version
-        if hasattr(question, 'correct_answer') and question.correct_answer:
-            for option in cleaned_options:
-                if question.correct_answer in option:
-                    question.correct_answer = option
-                    break
+        # Clean the answer the same way so it still matches its option
+        question.answer = re.sub(combined_pattern, '', question.answer).strip()
         
         return question
         

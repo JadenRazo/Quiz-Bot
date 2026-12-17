@@ -575,19 +575,6 @@ async def analytics(self, ctx: commands.Context):
 
 The bot includes several optimizations for performance:
 
-### Caching
-
-```python
-@cache_result(expire_seconds=3600, key_prefix="llm_question")
-async def generate_questions(
-    self,
-    topic: str,
-    question_count: int = 5,
-    # ...
-) -> List[Question]:
-    # Generate questions with caching
-```
-
 ### Token Optimization
 
 ```python

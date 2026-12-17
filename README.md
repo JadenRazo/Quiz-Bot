@@ -171,7 +171,7 @@ quiz_bot/
 
 ### Prerequisites
 
-- Python 3.8 or higher
+- Python 3.11 or higher
 - PostgreSQL 12 or higher
 - Discord bot token
 - At least one LLM API key (OpenAI, Anthropic, or Google AI)
@@ -182,8 +182,8 @@ quiz_bot/
 
 1. Clone this repository:
    ```
-   git clone https://github.com/JadenRazo/Discord-Bot-Python
-   cd educational-quiz-bot
+   git clone https://github.com/JadenRazo/Quiz-Bot
+   cd Quiz-Bot
    ```
 
 2. **Virtual Environment Setup**:
@@ -213,12 +213,12 @@ quiz_bot/
    cp env.example .env
    ```
 
-5. Edit the `.env` file with your Discord token, API keys, and database configuration:
+5. Edit the `.env` file with your Discord token, API keys, and database configuration. Set at least one LLM API key and leave the others blank:
    ```
    DISCORD_TOKEN=your_discord_bot_token_here
-   OPENAI_API_KEY=your_openai_api_key_here
-   ANTHROPIC_API_KEY=your_anthropic_api_key_here
-   GOOGLE_AI_API_KEY=your_google_api_key_here
+   OPENAI_API_KEY=
+   ANTHROPIC_API_KEY=
+   GOOGLE_AI_API_KEY=
    POSTGRES_HOST=your_database_host
    POSTGRES_PORT=5432
    POSTGRES_DB=quizbot
@@ -325,6 +325,8 @@ The bot supports multiple LLM providers:
 2. **Anthropic** - Uses Claude models
 3. **Google AI** - Uses Gemini models
 
+Set `OPENAI_MODEL`, `ANTHROPIC_MODEL` or `GOOGLE_MODEL` to change the model each one uses.
+
 To specify which provider to use for a quiz:
 ```
 !quiz start "topic" --provider openai
@@ -388,7 +390,7 @@ To specify which provider to use for a quiz:
 
 1. Create a new provider class in `services/llm_service.py`
 2. Add the provider configuration to `config.py`
-3. Add the provider initialization in `LLMService._initialize_providers()`
+3. Add the class to `PROVIDERS` in `services/llm_service.py`
 
 ### Adding a New Quiz Template
 

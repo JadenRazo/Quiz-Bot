@@ -8,7 +8,7 @@ CONTENT_SIZE_LIMITS = {
     "default": 2000,  # Default size limit if not specified
     "question": 1000,  # Quiz questions
     "answer": 500,    # Quiz answers
-    "explanation": 1500, # Explanations
+    "explanation": 1024, # Explanations (Discord embed field limit)
     "title": 100,     # Titles
     "choice": 200,    # Multiple choice options
     "feedback": 500,  # User feedback

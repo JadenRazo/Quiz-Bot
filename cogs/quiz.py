@@ -14,10 +14,13 @@ from cogs.base_cog import BaseCog
 from cogs.models.quiz_models import ActiveQuiz, QuizState, QuizParticipant
 from services import llm_service, Question, quiz_generator
 from services.database_operations.quiz_stats_ops import record_complete_quiz_result_for_user
-from utils.ui import create_embed, create_progress_bar, get_color_for_difficulty, format_leaderboard_entry, REACTION_EMOJIS
+from utils.ui import create_embed, create_progress_bar, get_color_for_difficulty, format_leaderboard_entry
 from cogs.utils.decorators import require_context, in_guild_only, cooldown_with_bypass
 
 logger = logging.getLogger("bot.quiz")
+
+# Reactions that stand for answer options A to J
+OPTION_EMOJIS = [chr(0x1F1E6 + i) for i in range(10)]
 
 
 class QuizCog(BaseCog, name="Quiz"):
@@ -31,6 +34,7 @@ class QuizCog(BaseCog, name="Quiz"):
         self.active_quizzes: Dict[tuple[int, int], ActiveQuiz] = {}  # (guild_id, channel_id) -> ActiveQuiz
         self.user_settings: Dict[int, Dict] = {}  # user_id -> settings
         self.session_recovery_data = {}  # For recovery after bot restarts
+        self.starting = {}  # (guild_id, channel_id) -> context of a quiz that is being generated
         
         # Configuration will be set by set_context
         self.quiz_config = None
@@ -237,18 +241,15 @@ class QuizCog(BaseCog, name="Quiz"):
         session_key = (guild_id, channel_id)
         
         # Check for existing quiz using composite key
-        if session_key in self.active_quizzes:
-            quiz = self.active_quizzes[session_key]
-            if quiz.state != QuizState.FINISHED:
-                if isinstance(ctx, discord.Interaction):
-                    async with ctx.channel.typing():
-                        await ctx.followup.send("❌ There's already an active quiz in this channel. Finish it with `/quiz stop` before starting a new one.")
-                else:
-                    async with ctx.typing():
-                        await ctx.send("❌ There's already an active quiz in this channel. Finish it with `/quiz stop` before starting a new one.")
-                return
+        quiz = self.active_quizzes.get(session_key)
+        if session_key in self.starting or (quiz and quiz.state != QuizState.FINISHED):
+            if isinstance(ctx, discord.Interaction):
+                async with ctx.channel.typing():
+                    await ctx.followup.send("❌ There's already an active quiz in this channel. Finish it with `/quiz stop` before starting a new one.")
             else:
-                del self.active_quizzes[session_key]
+                async with ctx.typing():
+                    await ctx.send("❌ There's already an active quiz in this channel. Finish it with `/quiz stop` before starting a new one.")
+            return
         
         # Apply user settings and defaults
         if ctx.author.id in self.user_settings:
@@ -263,7 +264,7 @@ class QuizCog(BaseCog, name="Quiz"):
             category = category or 'general'
             template = template or 'standard'
         
-        provider = provider or self.llm_config.default_provider
+        provider = (provider or llm_service.default_provider or '').lower()
         
         # Validate inputs
         if question_count < 1 or question_count > 20:
@@ -300,7 +301,23 @@ class QuizCog(BaseCog, name="Quiz"):
                     await ctx.send(f"❌ Invalid template. Available templates: {templates_list}")
             return
         
-        # Start generating questions
+        # Reserve the channel, because generating questions can take a while
+        self.starting[session_key] = ctx
+        try:
+            await self._generate_and_start(
+                ctx, topic, question_count, difficulty, question_type, provider, category, template, is_private
+            )
+        except Exception as e:
+            # Discord errors can contain interaction tokens, so never log their text
+            self.logger.error(f"Could not report on the quiz start: {type(e).__name__}")
+        finally:
+            if self.starting.get(session_key) is ctx:
+                del self.starting[session_key]
+    
+    async def _generate_and_start(
+        self, ctx, topic, question_count, difficulty, question_type, provider, category, template, is_private
+    ):
+        """Generate the questions and start the quiz."""
         generating_embed = create_embed(
             title="🤔 Generating Quiz Questions...",
             description=f"Creating {question_count} {difficulty} questions about {topic}",
@@ -321,13 +338,16 @@ class QuizCog(BaseCog, name="Quiz"):
             # Generate questions
             questions = await quiz_generator.generate_quiz(
                 topic=topic,
-                question_count=question_count,
+                quiz_type=template,
+                num_questions=question_count,
                 question_type=question_type,
                 difficulty=difficulty,
                 provider=provider,
-                category=category,
-                template=template
+                category=category
             )
+            
+            if self.starting.get((ctx.guild.id if ctx.guild else 0, ctx.channel.id)) is not ctx:
+                return  # Stopped while the questions were being generated
             
             if not questions:
                 await generating_msg.edit(
@@ -375,28 +395,34 @@ class QuizCog(BaseCog, name="Quiz"):
             
             await generating_msg.edit(embed=success_embed)
             
-            # Start the first question
-            await self._send_question(ctx, quiz)
+            # Start the first question, unless the quiz was stopped in the meantime
+            if self.active_quizzes.get(session_key) is quiz:
+                await self._send_question(ctx, quiz)
             
         except Exception as e:
-            self.logger.error(f"Error starting quiz: {e}", exc_info=True)
+            # Discord errors can contain interaction tokens, so never log or show their text
+            self.logger.error(f"Error starting quiz: {type(e).__name__}")
+            # Clean up first, because reporting the error can fail too
+            session_key = (ctx.guild.id if ctx.guild else 0, ctx.channel.id)
+            self.active_quizzes.pop(session_key, None)
+            self.session_recovery_data.pop(session_key, None)
             try:
                 await generating_msg.edit(
                     embed=create_embed(
                         title="❌ Error",
-                        description=f"An error occurred while starting the quiz: {str(e)}",
+                        description="An error occurred while starting the quiz. Please try again.",
                         color=Color.red()
                     )
                 )
             except Exception as edit_error:
                 # If editing fails, try to send a new message
-                self.logger.error(f"Error editing message: {edit_error}")
+                self.logger.error(f"Error editing message: {type(edit_error).__name__}")
                 if isinstance(ctx, discord.Interaction):
                     async with ctx.channel.typing():
                         await ctx.followup.send(
                             embed=create_embed(
                                 title="❌ Error",
-                                description=f"An error occurred while starting the quiz: {str(e)}",
+                                description="An error occurred while starting the quiz. Please try again.",
                                 color=Color.red()
                             )
                         )
@@ -405,20 +431,10 @@ class QuizCog(BaseCog, name="Quiz"):
                         await ctx.send(
                             embed=create_embed(
                                 title="❌ Error",
-                                description=f"An error occurred while starting the quiz: {str(e)}",
+                                description="An error occurred while starting the quiz. Please try again.",
                                 color=Color.red()
                             )
                         )
-            
-            # Clean up
-            guild_id = ctx.guild.id if ctx.guild else 0
-            channel_id = ctx.channel.id
-            session_key = (guild_id, channel_id)
-            if session_key in self.active_quizzes:
-                del self.active_quizzes[session_key]
-                # Remove from recovery data
-                if session_key in self.session_recovery_data:
-                    del self.session_recovery_data[session_key]
     
     @quiz_group.command(name="stop", description="Stop the current quiz.")
     async def quiz_stop(self, ctx: commands.Context):
@@ -429,15 +445,23 @@ class QuizCog(BaseCog, name="Quiz"):
         session_key = (guild_id, channel_id)
         
         quiz = self.active_quizzes.get(session_key)
-        if not quiz:
+        starting = self.starting.get(session_key)
+        if not quiz and not starting:
             async with ctx.typing():
                 await ctx.send("❌ There's no active quiz in this channel.")
             return
         
         # Check permissions
-        if ctx.author.id != quiz.host_id and not ctx.author.guild_permissions.manage_messages:
+        host_id = quiz.host_id if quiz else starting.author.id
+        if ctx.author.id != host_id and not ctx.author.guild_permissions.manage_messages:
             async with ctx.typing():
                 await ctx.send("❌ Only the quiz host or moderators can stop the quiz.")
+            return
+        
+        if not quiz:
+            del self.starting[session_key]
+            async with ctx.typing():
+                await ctx.send("🛑 Quiz canceled.")
             return
         
         # Stop the quiz
@@ -448,13 +472,8 @@ class QuizCog(BaseCog, name="Quiz"):
             quiz.timer_task.cancel()
         
         # Send final results
-        await self._send_final_results(ctx, quiz)
-        
-        # Clean up
-        del self.active_quizzes[session_key]
-        # Remove from recovery data
-        if session_key in self.session_recovery_data:
-            del self.session_recovery_data[session_key]
+        if self._remove_session(quiz):
+            await self._send_final_results(ctx, quiz)
     
     @quiz_group.command(name="providers", description="Show available LLM providers.")
     async def quiz_providers(self, ctx: commands.Context):
@@ -466,7 +485,7 @@ class QuizCog(BaseCog, name="Quiz"):
                 await ctx.send("❌ No LLM providers are available. Please configure at least one API key.")
             return
         
-        default_provider = self.llm_config.default_provider
+        default_provider = llm_service.default_provider
         
         embed = create_embed(
             title="Available LLM Providers",
@@ -619,18 +638,17 @@ class QuizCog(BaseCog, name="Quiz"):
         
         # Add progress bar with custom emojis
         progress_bar = create_progress_bar(
-            quiz.current_question_idx + 1,
-            len(quiz.questions),
+            (quiz.current_question_idx + 1) / len(quiz.questions) * 100,
             length=10,
             use_emoji=True
         )
         embed.add_field(name="Progress", value=progress_bar, inline=False)
         
         # Add options for multiple choice with truncated content
-        if question.type == "multiple_choice" and question.options:
+        if question.options:
             options_text = ""
             for i, option in enumerate(question.options):
-                emoji = REACTION_EMOJIS[i]
+                emoji = OPTION_EMOJIS[i]
                 truncated_option = truncate_content(option, "choice")
                 options_text += f"{emoji} {truncated_option}\n"
             embed.add_field(name="Options", value=options_text, inline=False)
@@ -639,7 +657,7 @@ class QuizCog(BaseCog, name="Quiz"):
         embed.set_footer(text=f"⏱️ You have {quiz.timeout} seconds to answer!")
         
         # Send the question
-        if quiz.is_private and ctx.author:
+        if quiz.is_private and getattr(ctx, 'author', None):
             # Send to DM
             try:
                 dm_channel = ctx.author.dm_channel or await ctx.author.create_dm()
@@ -655,37 +673,75 @@ class QuizCog(BaseCog, name="Quiz"):
             async with ctx.typing():
                 msg = await ctx.send(embed=embed)
         
+        if self.active_quizzes.get((quiz.guild_id, quiz.channel_id)) is not quiz:
+            return  # Stopped while the question was being sent
+        
         quiz.message_id = msg.id
         quiz.current_question_start_time = time.time()
         
-        # Add reaction options for multiple choice
-        if question.type == "multiple_choice" and question.options:
-            for i in range(len(question.options)):
-                await msg.add_reaction(REACTION_EMOJIS[i])
-        
-        # Start timer
+        # Start the timer before adding reactions, because answers can arrive while they are added
         quiz.timer_task = asyncio.create_task(
             self._question_timer(ctx, quiz, quiz.timeout)
         )
+        quiz.accepting_answers = True
+        
+        # Add reaction options for multiple choice
+        try:
+            for i in range(len(question.options)):
+                await msg.add_reaction(OPTION_EMOJIS[i])
+        except Exception as e:
+            # Players can still add the letters themselves
+            self.logger.error(f"Could not add answer reactions: {type(e).__name__}")
+    
+    async def _advance(self, ctx, quiz: ActiveQuiz):
+        """Send the next question, or the results after the last one."""
+        if self.active_quizzes.get((quiz.guild_id, quiz.channel_id)) is not quiz:
+            return  # Stopped while waiting to advance
+        
+        try:
+            if quiz.next_question():
+                await self._send_question(ctx, quiz)
+            elif self._remove_session(quiz):
+                await self._send_final_results(ctx, quiz)
+        except Exception as e:
+            self.logger.error(f"Ending quiz {quiz.quiz_id}, could not continue: {type(e).__name__}")
+            self._remove_session(quiz)
+    
+    def _remove_session(self, quiz: ActiveQuiz) -> bool:
+        """
+        Forget a quiz, unless another one has already replaced it.
+        
+        Returns True only for the call that removes it, so results are sent once.
+        """
+        session_key = (quiz.guild_id, quiz.channel_id)
+        if self.active_quizzes.get(session_key) is not quiz:
+            return False
+        del self.active_quizzes[session_key]
+        self.session_recovery_data.pop(session_key, None)
+        return True
+    
+    async def _send_feedback(self, channel, embed: Embed):
+        """Send feedback on an answer. The quiz goes on even if Discord rejects the message."""
+        try:
+            async with channel.typing():
+                await channel.send(embed=embed)
+        except Exception as e:
+            self.logger.error(f"Could not send quiz feedback: {type(e).__name__}")
     
     async def _question_timer(self, ctx: commands.Context, quiz: ActiveQuiz, timeout: int):
         """Timer for a quiz question."""
+        question = quiz.current_question
         try:
             await asyncio.sleep(timeout)
             
             # Check if quiz still exists and hasn't moved on
-            guild_id = ctx.guild.id if ctx.guild else 0
-            channel_id = ctx.channel.id
-            session_key = (guild_id, channel_id)
-            
-            if session_key not in self.active_quizzes:
+            if self.active_quizzes.get((quiz.guild_id, quiz.channel_id)) is not quiz:
                 return
-            
-            current_quiz = self.active_quizzes[session_key]
-            if current_quiz.quiz_id != quiz.quiz_id:
+            if not quiz.accepting_answers or quiz.current_question is not question:
                 return
             
             # Time's up!
+            quiz.accepting_answers = False
             await self._handle_timeout(ctx, quiz)
             
         except asyncio.CancelledError:
@@ -702,7 +758,7 @@ class QuizCog(BaseCog, name="Quiz"):
         # Create timeout embed with truncated content
         embed = create_embed(
             title="⏰ Time's Up!",
-            description=f"The correct answer was: **{truncate_content(question.correct_answer, 'answer')}**",
+            description=f"The correct answer was: **{truncate_content(question.answer, 'answer')}**",
             color=Color.red()
         )
         
@@ -710,22 +766,9 @@ class QuizCog(BaseCog, name="Quiz"):
             truncated_explanation = truncate_content(question.explanation, "explanation")
             embed.add_field(name="Explanation", value=truncated_explanation, inline=False)
         
-        async with ctx.typing():
-            await ctx.send(embed=embed)
+        await self._send_feedback(ctx, embed)
         
-        # Move to next question
-        if quiz.next_question():
-            await self._send_question(ctx, quiz)
-        else:
-            await self._send_final_results(ctx, quiz)
-            guild_id = ctx.guild.id if ctx.guild else 0
-            channel_id = ctx.channel.id
-            session_key = (guild_id, channel_id)
-            if session_key in self.active_quizzes:
-                del self.active_quizzes[session_key]
-                # Remove from recovery data
-                if session_key in self.session_recovery_data:
-                    del self.session_recovery_data[session_key]
+        await self._advance(ctx, quiz)
     
     async def _send_final_results(self, ctx: commands.Context, quiz: ActiveQuiz):
         """Send final quiz results."""
@@ -755,12 +798,11 @@ class QuizCog(BaseCog, name="Quiz"):
                 except:
                     username = entry['username']
                 
-                medal = "🥇" if i == 0 else "🥈" if i == 1 else "🥉" if i == 2 else f"{i+1}."
                 xp_earned = entry['correct_answers'] * 10  # Calculate XP earned
                 
                 # Add XP to the leaderboard entry
                 formatted_entry = format_leaderboard_entry(
-                    position=medal,
+                    position=i,
                     username=username,
                     score=entry['score'],
                     correct=entry['correct_answers'],
@@ -800,7 +842,7 @@ class QuizCog(BaseCog, name="Quiz"):
                         db_service=self.db_service,
                         user_id=participant_id,
                         username=username,
-                        quiz_id=f"quiz_{ctx.channel.id}_{int(time.time())}",
+                        quiz_id=f"quiz_{quiz.channel_id}_{int(time.time())}",
                         topic=quiz.topic,
                         correct=participant.correct_count,
                         wrong=participant.wrong_count,
@@ -831,64 +873,39 @@ class QuizCog(BaseCog, name="Quiz"):
             return
         
         question = quiz.current_question
-        if not question or question.type != "short_answer":
+        if not question or question.options or not quiz.accepting_answers:
             return
         
-        # Check answer
-        answer = message.content.strip().lower()
-        correct_answer = question.correct_answer.lower()
+        # Ignore anything but the correct answer, because other messages may just be conversation
+        if message.content.strip().lower() != question.answer.lower():
+            return
         
-        is_correct = answer == correct_answer
-        if is_correct:
-            # Calculate points based on speed
-            time_taken = time.time() - quiz.current_question_start_time
-            base_points = 100
-            time_bonus = max(0, int(base_points * (1 - time_taken / quiz.timeout)))
-            points = base_points + time_bonus
-            
-            participant = quiz.record_answer(message.author.id, True, points)
-            
-            # Send response
-            embed = create_embed(
-                title="✅ Correct!",
-                description=f"{message.author.mention} got it right! +{points} points",
-                color=Color.green()
-            )
-            if hasattr(question, 'explanation') and question.explanation:
-                embed.add_field(name="Explanation", value=question.explanation, inline=False)
-        else:
-            participant = quiz.record_answer(message.author.id, False)
-            
-            # Don't reveal answer yet for short answer
-            embed = create_embed(
-                title="❌ Incorrect",
-                description=f"{message.author.mention}, that's not quite right.",
-                color=Color.red()
-            )
+        # Close the question before anything is awaited, so only one answer can win it
+        quiz.accepting_answers = False
+        if quiz.timer_task:
+            quiz.timer_task.cancel()
         
-        async with message.channel.typing():
-            await message.channel.send(embed=embed)
+        # Calculate points based on speed
+        time_taken = time.time() - quiz.current_question_start_time
+        base_points = 100
+        time_bonus = max(0, int(base_points * (1 - time_taken / quiz.timeout)))
+        points = base_points + time_bonus
         
-        # If correct, move to next question
-        if is_correct:
-            if quiz.timer_task:
-                quiz.timer_task.cancel()
-            
-            await asyncio.sleep(2)  # Brief pause
-            
-            if quiz.next_question():
-                await self._send_question(message.channel, quiz)
-            else:
-                await self._send_final_results(message.channel, quiz)
-                # Get guild ID (or use 0 for DMs)
-                guild_id = message.guild.id if message.guild else 0
-                channel_id = message.channel.id
-                session_key = (guild_id, channel_id)
-                if session_key in self.active_quizzes:
-                    del self.active_quizzes[session_key]
-                    # Remove from recovery data
-                    if session_key in self.session_recovery_data:
-                        del self.session_recovery_data[session_key]
+        quiz.record_answer(message.author.id, True, points)
+        
+        # Send response
+        embed = create_embed(
+            title="✅ Correct!",
+            description=f"{message.author.mention} got it right! +{points} points",
+            color=Color.green()
+        )
+        if question.explanation:
+            embed.add_field(name="Explanation", value=question.explanation, inline=False)
+        await self._send_feedback(message.channel, embed)
+        
+        # Move to next question
+        await asyncio.sleep(2)  # Brief pause
+        await self._advance(message.channel, quiz)
     
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
@@ -912,7 +929,7 @@ class QuizCog(BaseCog, name="Quiz"):
             return
         
         question = quiz.current_question
-        if not question or question.type != "multiple_choice":
+        if not question or not question.options or not quiz.accepting_answers:
             return
         
         # Check if this is the right message
@@ -921,18 +938,23 @@ class QuizCog(BaseCog, name="Quiz"):
         
         # Check if it's a valid option
         emoji = str(payload.emoji)
-        if emoji not in REACTION_EMOJIS[:len(question.options)]:
+        if emoji not in OPTION_EMOJIS[:len(question.options)]:
             return
         
         # Get the selected option
-        option_index = REACTION_EMOJIS.index(emoji)
+        option_index = OPTION_EMOJIS.index(emoji)
         selected_answer = question.options[option_index]
         
         # Check if correct
-        is_correct = selected_answer == question.correct_answer
+        is_correct = selected_answer == question.answer
         
         # Calculate points
         if is_correct:
+            # Close the question before anything is awaited, so only one answer can win it
+            quiz.accepting_answers = False
+            if quiz.timer_task:
+                quiz.timer_task.cancel()
+            
             time_taken = time.time() - quiz.current_question_start_time
             base_points = 100
             time_bonus = max(0, int(base_points * (1 - time_taken / quiz.timeout)))
@@ -942,50 +964,31 @@ class QuizCog(BaseCog, name="Quiz"):
         
         participant = quiz.record_answer(payload.user_id, is_correct, points)
         
-        # Get channel and user
-        channel = self.bot.get_channel(payload.channel_id)
-        user = self.bot.get_user(payload.user_id)
+        # A mention works even when the user is not in the bot's cache
+        mention = f"<@{payload.user_id}>"
+        if is_correct:
+            embed = create_embed(
+                title="✅ Correct!",
+                description=f"{mention} got it right! +{points} points",
+                color=Color.green()
+            )
+        else:
+            embed = create_embed(
+                title="❌ Incorrect",
+                description=f"{mention} selected: {selected_answer}",
+                color=Color.red()
+            )
         
-        if channel and user:
-            if is_correct:
-                embed = create_embed(
-                    title="✅ Correct!",
-                    description=f"{user.mention} got it right! +{points} points",
-                    color=Color.green()
-                )
-            else:
-                embed = create_embed(
-                    title="❌ Incorrect",
-                    description=f"{user.mention} selected: {selected_answer}\nCorrect answer: {question.correct_answer}",
-                    color=Color.red()
-                )
-            
-            if hasattr(question, 'explanation') and question.explanation:
-                embed.add_field(name="Explanation", value=question.explanation, inline=False)
-            
-            async with channel.typing():
-                await channel.send(embed=embed)
-            
-            # If correct, move to next question
-            if is_correct:
-                if quiz.timer_task:
-                    quiz.timer_task.cancel()
-                
-                await asyncio.sleep(2)
-                
-                if quiz.next_question():
-                    await self._send_question(channel, quiz)
-                else:
-                    await self._send_final_results(channel, quiz)
-                    guild_id = channel.guild.id if hasattr(channel, 'guild') and channel.guild else 0
-                    channel_id = payload.channel_id
-                    session_key = (guild_id, channel_id)
-                    if session_key in self.active_quizzes:
-                        del self.active_quizzes[session_key]
-                        # Remove from recovery data
-                        if session_key in self.session_recovery_data:
-                            del self.session_recovery_data[session_key]
-
+        # The question stays open after a wrong answer, so don't give the answer away
+        if is_correct and question.explanation:
+            embed.add_field(name="Explanation", value=question.explanation, inline=False)
+        
+        await self._send_feedback(channel, embed)
+        
+        # If correct, move to next question
+        if is_correct:
+            await asyncio.sleep(2)
+            await self._advance(channel, quiz)
 
     def _save_session_recovery_data(self, quiz: ActiveQuiz) -> None:
         """Save session data for recovery after bot restarts."""
