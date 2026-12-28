@@ -1,0 +1,14 @@
+name: llm-lint
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    uses: JadenRazo/llm-lint/.github/workflows/scan.yml@4db63c23fb2d883380f15416fe493c5abaffad0f # v0.6.0
