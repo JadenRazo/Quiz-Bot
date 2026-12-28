@@ -9,3 +9,7 @@ htmlcov/
 # Terraform provider downloads and generated plans are local-only.
 terraform/**/.terraform/
 *.tfplan
+
+# Local AI-tool files
+CLAUDE.md
+.claude/
