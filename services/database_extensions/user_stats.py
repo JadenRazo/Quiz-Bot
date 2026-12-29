@@ -17,7 +17,7 @@ class UserStatsService:
             db_service: The DatabaseService instance to use
         """
         self.db_service = db_service
-        self.timestamp_column = "last_seen"  # Default to last_seen since that's what our db has
+        self.timestamp_column = None  # last_active or last_seen, detected when a session is recorded
         
     def set_timestamp_column(self, column_name):
         """Set the timestamp column name to use for users table."""
@@ -228,22 +228,7 @@ class UserStatsService:
                     logger.error(f"Error upserting user record: {user_error}", exc_info=True)
                     return False
                 
-                # Update user stats before recording quiz session
-                try:
-                    update_query = """
-                    UPDATE users 
-                    SET 
-                        correct_answers = COALESCE(correct_answers, 0) + $1,
-                        wrong_answers = COALESCE(wrong_answers, 0) + $2,
-                        points = COALESCE(points, 0) + $3,
-                        quizzes_taken = COALESCE(quizzes_taken, 0) + 1
-                    WHERE user_id = $4
-                    """
-                    await conn.execute(update_query, correct, wrong, points, user_id)
-                    logger.debug(f"Updated user stats for user_id: {user_id} with correct={correct}, wrong={wrong}, points={points}")
-                except Exception as stats_error:
-                    logger.error(f"Error updating user stats: {stats_error}", exc_info=True)
-                    # Continue even if this fails, try to record session anyway
+                # The totals in users are added by quiz_stats_ops, so don't add them here as well
                 
                 # Ensure the user_quiz_sessions table exists
                 try:

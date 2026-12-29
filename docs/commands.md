@@ -13,7 +13,7 @@ One player starts, everybody in the channel can answer. The first right answer w
 | `/quiz providers` | Lists the model providers |
 | `/quiz templates` | Lists the templates |
 | `/quiz topics` | Suggests topics |
-| `/quiz scores` | Shows your scores |
+| `/quiz scores` | Does not work yet. Use `/stats` |
 
 Options of `/quiz start`:
 
@@ -26,7 +26,7 @@ Options of `/quiz start`:
 | `provider` | `openai`, `anthropic`, `google` | `DEFAULT_LLM_PROVIDER` |
 | `category` | for example `science` | `general` |
 | `template` | `standard`, `educational`, `challenge`, `trivia`, `true_false` | `standard` |
-| `is_private` | sends the questions by direct message | off. See [known limits](../README.md#status-and-known-limits) |
+| `is_private` | questions and answers by direct message | off |
 
 Each question is open for 60 seconds. You can start one quiz a minute.
 
@@ -58,9 +58,9 @@ You can start one game every 90 seconds.
 | Command | What it does |
 | --- | --- |
 | `/stats` | Your statistics, or those of another member |
-| `/leaderboard` | Best players in this server, or in all servers |
+| `/leaderboard` | Best players in this server, or in all servers. Does not work yet: it is always empty |
 | `/history` | Your last quizzes |
-| `/analytics` | Use of the bot in this server |
+| `/analytics` | Use of the bot in this server. Does not work yet: it always says there is no data |
 
 ## Help and settings
 

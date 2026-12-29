@@ -77,6 +77,8 @@ class ActiveQuiz:
         self.end_time: Optional[float] = None
         self.current_question_start_time: Optional[float] = None
         self.message_id: Optional[int] = None
+        # Where the current question was sent: the quiz channel, or the host's direct messages
+        self.answer_channel_id = channel_id
         self.llm_provider = llm_provider
         self.is_private = is_private
         self.timer_task = None

@@ -119,5 +119,7 @@ Two scripts help to find the cause:
 
 ```bash
 python scripts/check_bot_health.py
-python scripts/check_data_consistency.py            # add --repair to fix what it finds
+python scripts/check_data_consistency.py --check-only
 ```
+
+Do not add `--fix-issues` if the bot ran before December 2026. It replaces a player's totals with the sum of the saved games, and games from before that date may not have been saved.

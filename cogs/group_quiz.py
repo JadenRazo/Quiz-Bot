@@ -1556,6 +1556,9 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                     self.group_quiz_manager.end_session(ctx.guild.id, ctx.channel.id)
                 return
 
+            # Set this before anything is awaited, because /trivia stop and the question loop can both get here
+            session.results_message_sent = True
+
             # Mark the session as finished
             session.is_active = False
             session.end_time = datetime.now()
@@ -1587,7 +1590,8 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
 
             # Generate a unique ID for this quiz instance for database logging
             # Note: Consider if session object should already have a persistent unique ID
-            db_quiz_id = f"trivia_{session.channel_id}_{int(session.start_time.timestamp())}"
+            # db/schema.sql allows 36 characters, and channel IDs have up to 20 digits
+            db_quiz_id = f"triv_{session.channel_id}_{int(session.start_time.timestamp())}"
 
             # --- BEGIN DATABASE RECORDING (BATCH) ---
             if self.db_service and session.participants:
@@ -1648,9 +1652,6 @@ class GroupQuizCog(commands.Cog, name="Group Quiz"):
                 self.group_quiz_manager.end_session(ctx.guild.id, ctx.channel.id) 
                 return
             
-            # Mark that we are about to send the results message
-            session.results_message_sent = True
-
             # Show results - either privately to each participant and summarized to the channel, or just to the channel
             if session.is_private:
                 # Send detailed results to each participant

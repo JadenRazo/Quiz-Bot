@@ -665,6 +665,9 @@ class QuizCog(BaseCog, name="Quiz"):
         # Add timer info
         embed.set_footer(text=f"⏱️ You have {quiz.timeout} seconds to answer!")
         
+        # Slash command contexts expire after 15 minutes, so later messages go to the channel
+        destination = getattr(ctx, 'channel', ctx)
+        
         # Send the question
         if quiz.is_private and getattr(ctx, 'author', None):
             # Send to DM
@@ -674,6 +677,7 @@ class QuizCog(BaseCog, name="Quiz"):
                     msg = await dm_channel.send(embed=embed)
                 async with ctx.typing():
                     await ctx.send(f"📬 Question sent to your DMs, {ctx.author.mention}!")
+                destination = dm_channel
             except discord.Forbidden:
                 async with ctx.typing():
                     await ctx.send("❌ Couldn't send DM. Please check your privacy settings.")
@@ -686,13 +690,12 @@ class QuizCog(BaseCog, name="Quiz"):
             return  # Stopped while the question was being sent
         
         quiz.message_id = msg.id
+        quiz.answer_channel_id = destination.id
         quiz.current_question_start_time = time.time()
         
         # Start the timer before adding reactions, because answers can arrive while they are added
-        # Slash command contexts expire after 15 minutes, so later messages go to the channel
-        timer_ctx = ctx if quiz.is_private else getattr(ctx, 'channel', ctx)
         quiz.timer_task = asyncio.create_task(
-            self._question_timer(timer_ctx, quiz, quiz.timeout)
+            self._question_timer(destination, quiz, quiz.timeout)
         )
         quiz.accepting_answers = True
         
@@ -703,6 +706,17 @@ class QuizCog(BaseCog, name="Quiz"):
         except Exception as e:
             # Players can still add the letters themselves
             self.logger.error(f"Could not add answer reactions: {type(e).__name__}")
+    
+    def _quizzes_answered_in(self, channel_id: int) -> List[ActiveQuiz]:
+        """
+        Get the active quizzes whose current question was sent to this channel.
+        
+        A player's direct messages can hold private quizzes from several servers.
+        """
+        return [
+            quiz for quiz in self.active_quizzes.values()
+            if quiz.answer_channel_id == channel_id and quiz.state == QuizState.ACTIVE
+        ]
     
     async def _advance(self, ctx, quiz: ActiveQuiz):
         """Send the next question, or the results after the last one."""
@@ -836,10 +850,11 @@ class QuizCog(BaseCog, name="Quiz"):
         
         # Save results to database
         if self.db_service:
+            quiz_id = f"quiz_{quiz.channel_id}_{int(time.time())}"
             for participant_id, participant in quiz.participants.items():
                 try:
-                    # Get the guild_id if we're in a guild channel
-                    guild_id = ctx.guild.id if hasattr(ctx, 'guild') and ctx.guild else None
+                    # A private quiz ends in direct messages but belongs to the guild it was started in
+                    guild_id = quiz.guild_id or None
                     
                     # Get participant data
                     username = ""
@@ -853,7 +868,7 @@ class QuizCog(BaseCog, name="Quiz"):
                         db_service=self.db_service,
                         user_id=participant_id,
                         username=username,
-                        quiz_id=f"quiz_{quiz.channel_id}_{int(time.time())}",
+                        quiz_id=quiz_id,
                         topic=quiz.topic,
                         correct=participant.correct_count,
                         wrong=participant.wrong_count,
@@ -873,22 +888,14 @@ class QuizCog(BaseCog, name="Quiz"):
         if message.author.bot:
             return
         
-        # Get guild ID (or use 0 for DMs)
-        guild_id = message.guild.id if message.guild else 0
-        channel_id = message.channel.id
-        session_key = (guild_id, channel_id)
-        
-        # Check if there's an active quiz in this channel
-        quiz = self.active_quizzes.get(session_key)
-        if not quiz or quiz.state != QuizState.ACTIVE:
-            return
-        
-        question = quiz.current_question
-        if not question or question.options or not quiz.accepting_answers:
-            return
-        
         # Ignore anything but the correct answer, because other messages may just be conversation
-        if message.content.strip().lower() != question.answer.lower():
+        for quiz in self._quizzes_answered_in(message.channel.id):
+            question = quiz.current_question
+            if not question or question.options or not quiz.accepting_answers:
+                continue
+            if message.content.strip().lower() == question.answer.lower():
+                break
+        else:
             return
         
         # Close the question before anything is awaited, so only one answer can win it
@@ -924,27 +931,20 @@ class QuizCog(BaseCog, name="Quiz"):
         if payload.user_id == self.bot.user.id:
             return
         
-        # Get channel to find guild_id
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             return
-            
-        # Get guild ID (or use 0 for DMs)
-        guild_id = channel.guild.id if hasattr(channel, 'guild') and channel.guild else 0
-        channel_id = payload.channel_id
-        session_key = (guild_id, channel_id)
         
-        # Check if there's an active quiz in this channel
-        quiz = self.active_quizzes.get(session_key)
-        if not quiz or quiz.state != QuizState.ACTIVE:
+        # Find the quiz whose current question is this message
+        quiz = next(
+            (q for q in self._quizzes_answered_in(payload.channel_id) if q.message_id == payload.message_id),
+            None
+        )
+        if not quiz:
             return
         
         question = quiz.current_question
         if not question or not question.options or not quiz.accepting_answers:
-            return
-        
-        # Check if this is the right message
-        if payload.message_id != quiz.message_id:
             return
         
         # Check if it's a valid option

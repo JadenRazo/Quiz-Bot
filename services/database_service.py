@@ -185,15 +185,6 @@ class DatabaseService(UserStatsService):
         """Initialize each connection in the pool."""
         # Set up any connection-specific settings here
         await conn.execute("SET TIME ZONE 'UTC'")
-        # Prepare commonly used statements for better performance
-        await self._prepare_statements(conn)
-    
-    async def _prepare_statements(self, conn):
-        """Prepare commonly used SQL statements for better performance."""
-        # Prepare common queries
-        await conn.prepare("SELECT * FROM users WHERE user_id = $1")
-        await conn.prepare("SELECT COUNT(*) FROM users WHERE user_id = $1")
-        # Add more prepared statements as needed
     
     @asynccontextmanager
     async def acquire(self):
@@ -414,7 +405,6 @@ class DatabaseService(UserStatsService):
         create_indexes = """
         -- Indexes for users table
         CREATE INDEX IF NOT EXISTS idx_users_points ON users (points DESC);
-        CREATE INDEX IF NOT EXISTS idx_users_last_active ON users (last_active DESC NULLS LAST);
 
         -- Indexes for user_quiz_sessions table (crucial for stats performance)
         CREATE INDEX IF NOT EXISTS idx_user_quiz_sessions_user_id ON user_quiz_sessions (user_id);
@@ -457,7 +447,14 @@ class DatabaseService(UserStatsService):
                 
                 # Execute index creation statements
                 await conn.execute(create_indexes)
-                
+            
+            # Older databases have last_seen instead of last_active
+            timestamp_col = await self._get_timestamp_column("users")
+            await self._execute_query(
+                f"CREATE INDEX IF NOT EXISTS idx_users_last_active ON users ({timestamp_col} DESC NULLS LAST)",
+                fetch=False
+            )
+            
             logger.debug("Database tables and indexes initialized successfully")
         except Exception as e:
             error_msg = "Failed to initialize database tables"
@@ -1133,7 +1130,7 @@ class DatabaseService(UserStatsService):
         return self.user_stats
 
     async def record_user_quiz_session(self, user_id, username, quiz_id, topic, 
-                                      correct, wrong, points, difficulty, category, guild_id=None, skipped=0):
+                                      correct, wrong, points, difficulty, category, guild_id=None):
         """Record a quiz session using the UserStatsService."""
         try:
             # Make sure the user_stats service is available
@@ -1150,8 +1147,7 @@ class DatabaseService(UserStatsService):
                 points=points,
                 difficulty=difficulty,
                 category=category,
-                guild_id=guild_id,
-                skipped=skipped
+                guild_id=guild_id
             )
         except Exception as e:
             logger.error(f"Error in record_user_quiz_session: {e}", exc_info=True)

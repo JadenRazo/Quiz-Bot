@@ -28,6 +28,16 @@ Run it with:
 python tests/run_multi_guild_tests.py
 ```
 
+### Result Saving Test (`test_result_saving.py`)
+Plays a `/quiz` and a `/trivia` game to the end and checks what is saved:
+- One saved game for each player, and totals added once
+- The same result on new and older database layouts
+
+It uses SQLite in memory, so it needs no PostgreSQL. Run it with:
+```bash
+python -m pytest tests/test_result_saving.py
+```
+
 ## Test Runner (`run_tests.py`)
 
 A convenience script to run all tests or specific test suites:
