@@ -1,29 +1,22 @@
 # GitHub Actions Workflows
 
-This directory contains the CI/CD pipelines for the Quiz Bot project.
+## CI (`ci.yml`)
 
-## Workflows
+Runs on every pull request to `main` and every push to `main`. Three jobs:
 
-### 1. CI Pipeline (`ci.yml`)
-Runs on every push (except to main) and pull request.
+1. **Workflow policy:** every GitHub Action must be pinned to a commit.
+2. **Python quality and tests:** fatal errors (flake8), known vulnerable packages (pip-audit), high-severity code issues (bandit), then `pytest`. The provider SDKs talk to a local test server, so no paid API is called. The job starts PostgreSQL and Redis, but no collected test uses them today.
+3. **Terraform static validation:** format, `init` without a backend, and `validate`. There is no plan and no cloud login.
 
-**What it does:**
-- Runs tests with PostgreSQL and Redis
-- Checks code quality (linting, formatting, type checking)
-- Security scanning
-- Builds Docker image
-- Vulnerability scanning with Trivy
-- Terraform plan for infrastructure changes
+CI does not build an image and does not deploy.
 
-### 2. Deploy to Azure (`deploy-azure.yml`)
-Runs when pushing to main branch or manually triggered.
+## Deploy to Azure (`deploy-azure.yml`): retired
 
-**What it does:**
-- Builds and pushes Docker image to Azure Container Registry
-- Runs Terraform to provision/update infrastructure
-- Deploys to Azure Container Apps
-- Runs database migrations
-- Performs health checks
+The Azure subscription for this project no longer exists. The start on every push to `main` was removed on 16 May 2026.
+
+The workflow can only be started by hand. Its first job stops unless you type `deploy-retired-azure` and a `Dockerfile` exists. The repository has no `Dockerfile`, so today it always stops there.
+
+The rest of this page is kept for anyone who wants to restore the deployment. It describes the old setup, not something that is running.
 
 ## Required GitHub Secrets
 
@@ -66,7 +59,7 @@ Configure these in your repository settings under Settings → Secrets and varia
 
 ### Azure Setup (One-time)
 
-Before the workflows can run, you need to set up Azure OIDC authentication:
+Before the deploy can run, you need to set up Azure OIDC authentication:
 
 ```bash
 # Create Azure AD app for GitHub Actions
@@ -111,17 +104,11 @@ echo "TF_STATE_CONTAINER: tfstate"
 
 ## Running Workflows
 
-### Automatic Triggers
-- **CI Pipeline**: Runs automatically on push and PR
-- **Deploy to Azure**: Runs automatically when pushing to main
+CI starts by itself. After the prerequisites are restored, start the deploy by hand:
 
-### Manual Triggers
-Both workflows can be manually triggered:
-1. Go to Actions tab
-2. Select the workflow
-3. Click "Run workflow"
-4. Choose the branch
-5. Click "Run workflow" button
+1. Open the Actions tab and select "Deploy to Azure (retired, manual recovery only)"
+2. Click "Run workflow" and choose the branch
+3. Type `deploy-retired-azure` and confirm
 
 ## Monitoring Deployments
 
@@ -154,11 +141,3 @@ Both workflows can be manually triggered:
    - Check Azure Container Apps logs
    - Verify all environment variables are set
    - Check database connectivity
-
-## Cost Optimization
-
-The workflows are designed to minimize costs:
-- Uses GitHub-hosted runners (free for public repos)
-- Caches Docker layers and dependencies
-- Only deploys when pushing to main
-- Terraform manages resource lifecycle efficiently

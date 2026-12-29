@@ -1,6 +1,8 @@
 # Quiz Bot - Azure Terraform Configuration
 
-This directory contains the Terraform configuration for deploying the Quiz Bot to Azure.
+> **Retired.** The Azure subscription for this project no longer exists, and the deploy stopped running on pushes on 16 May 2026. Nothing described here is live. The code stays as an example, and CI still checks its format and validity.
+
+This directory contains the Terraform configuration that was written to deploy the Quiz Bot to Azure.
 
 ## Resources Created
 
@@ -49,7 +51,8 @@ This directory contains the Terraform configuration for deploying the Quiz Bot t
 ## Important Notes
 
 - **Never commit** `terraform.tfvars`, `*.tfstate`, or `deployment-info.json`
-- All deployments should be done via GitHub Actions
+- The deploy workflow cannot run today: it needs a typed confirmation and a Dockerfile, and the repository has none
+- `deploy-azure.yml` uses other resource names than this configuration, so compare them before any recovery
 - The `.terraform/` directory contains large binary files and should not be committed
 - Sensitive values should be passed via GitHub Secrets in CI/CD
 
