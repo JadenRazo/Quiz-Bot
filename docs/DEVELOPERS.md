@@ -2,6 +2,8 @@
 
 This guide provides an overview of the bot's architecture, key components, and design patterns to help developers understand and contribute to the codebase.
 
+[![One Python process holds the Discord commands, the question generator and the running games. It talks to Discord, one of three model providers and PostgreSQL](diagrams/architecture.png)](diagrams/architecture.svg)
+
 ## Table of Contents
 
 1. [Architecture Overview](#architecture-overview)
@@ -14,6 +16,7 @@ This guide provides an overview of the bot's architecture, key components, and d
 8. [User Experience Features](#user-experience-features)
 9. [Performance Optimizations](#performance-optimizations)
 10. [Best Practices](#best-practices)
+11. [Extending the Bot](#extending-the-bot)
 
 ## Architecture Overview
 
@@ -651,4 +654,24 @@ When contributing to the codebase, follow these best practices:
 - Write unit tests for new functionality
 - Test with different configurations and feature flag combinations
 - Use dependency injection to facilitate testing with mocks
-- Ensure interactive components have proper validation and error handling 
+- Ensure interactive components have proper validation and error handling
+
+## Extending the Bot
+
+### A New Command Module
+
+1. Create a file in `cogs/` with a class that inherits from `BaseCog`, and add `setup()` and `setup_with_context()` as shown in [Cog Loading](#cog-loading).
+2. Add the file to the list of modules to load in `main.py`.
+3. Add its class name to `COG_NAME_MAP` in `cogs/cog_loader.py`.
+4. Restart the bot, or run `python scripts/utilities/sync_commands.py`, to register the new commands.
+
+### A New Model Provider
+
+1. Write the provider class in `services/llm_service.py`.
+2. Add its settings to `config.py`.
+3. Add the class to `PROVIDERS` in `services/llm_service.py`.
+
+### A New Quiz Template
+
+1. Add its name and description to `get_available_quiz_types()` in `services/quiz_generator.py`.
+2. Add its file name to `_load_file_prompts()` in the same file, and create the prompt file in `prompts/`.

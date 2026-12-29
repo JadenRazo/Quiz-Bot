@@ -4,14 +4,7 @@ This directory contains database-related scripts and documentation for setting u
 
 ## Schema Overview
 
-The bot uses a robust PostgreSQL database with the following key files:
-
-- `schema.sql` - Base schema with minimal structure
-- `schema_complete.sql` - Full schema with all tables, functions, and optimizations for multi-guild support
-- `schema_multi_guild.sql` - Additional multi-guild enhancements for extending the base schema
-- `migrations/` - Directory containing database migrations for schema updates
-
-The recommended approach is to use `schema_complete.sql` for fresh installations and the migration scripts for upgrading existing databases.
+`schema.sql` is the only schema file in this directory. The bot creates its basic tables itself when it starts, so you do not have to load the file for a first run. It also holds tables for features that are not finished. There are no migration scripts.
 
 ## V2 Database Service
 

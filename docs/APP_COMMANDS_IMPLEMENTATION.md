@@ -94,7 +94,7 @@ To test the application commands:
 
 1. Run the sync script to register commands with Discord:
    ```
-   python3 scripts/sync_commands.py
+   python3 scripts/utilities/sync_commands.py
    ```
    
 2. Start the bot:
