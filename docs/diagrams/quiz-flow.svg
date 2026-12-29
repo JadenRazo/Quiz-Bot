@@ -144,7 +144,7 @@
 <rect x="1220" y="740" width="320" height="84" rx="6" fill="#e2f2e0" stroke="#2c7a2c" stroke-width="2.2">
 </rect>
 <text x="1235" y="778.5" font-size="16.5" font-weight="700" fill="#22641f" text-anchor="start">Final ranking</text>
-<text x="1235" y="799.5" font-size="14.5" font-weight="400" fill="#4a5866" text-anchor="start">posted in the channel</text>
+<text x="1235" y="799.5" font-size="14.5" font-weight="400" fill="#4a5866" text-anchor="start">in the channel, or by DM</text>
 <rect x="1220" y="852" width="320" height="84" rx="6" fill="#ffffff" stroke="#8a97a5" stroke-width="1.6">
 </rect>
 <svg x="1232" y="875" width="38" height="38" viewBox="0 0 128 128" fill="#000">
