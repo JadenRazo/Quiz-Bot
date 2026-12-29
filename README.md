@@ -4,7 +4,7 @@ A Discord bot that turns any topic into a quiz. It asks a language model for the
 
 [![CI](https://github.com/JadenRazo/Quiz-Bot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JadenRazo/Quiz-Bot/actions/workflows/ci.yml)
 
-[![A topic from Discord becomes a prompt, a language model writes the questions, the bot checks their form, and the game is played and scored in the channel](https://cdn.jsdelivr.net/gh/JadenRazo/Quiz-Bot@5a903b538fe14f647c292c4aae8968099d12fd7f/docs/diagrams/quiz-flow.png)](docs/diagrams/quiz-flow.svg)
+[![A topic from Discord becomes a prompt, a language model writes the questions, the bot checks their form, and the game is played and scored in the channel](https://cdn.jsdelivr.net/gh/JadenRazo/Quiz-Bot@8fd57f0e1f0ae6d0c6b92cf51ec0ce36b99ce9a1/docs/diagrams/quiz-flow.png)](docs/diagrams/quiz-flow.svg)
 
 ## At a glance
 
@@ -17,7 +17,7 @@ A Discord bot that turns any topic into a quiz. It asks a language model for the
 
 ## Architecture
 
-[![One Python process holds the Discord commands, the question generator and the running games. It talks to Discord, one of three model providers and PostgreSQL](https://cdn.jsdelivr.net/gh/JadenRazo/Quiz-Bot@5a903b538fe14f647c292c4aae8968099d12fd7f/docs/diagrams/architecture.png)](docs/diagrams/architecture.svg)
+[![One Python process holds the Discord commands, the question generator and the running games. It talks to Discord, one of three model providers and PostgreSQL](https://cdn.jsdelivr.net/gh/JadenRazo/Quiz-Bot@8fd57f0e1f0ae6d0c6b92cf51ec0ce36b99ce9a1/docs/diagrams/architecture.png)](docs/diagrams/architecture.svg)
 
 | Part | What it does | Where |
 | --- | --- | --- |
