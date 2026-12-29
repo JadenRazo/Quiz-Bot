@@ -24,7 +24,7 @@ from dotenv import dotenv_values
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cogs.group_quiz import GroupQuizCog
-from cogs.models.quiz_models import ActiveQuiz
+from cogs.models.quiz_models import ActiveQuiz, QuizState
 from cogs.quiz import OPTION_EMOJIS, QuizCog
 from config import load_config
 from services.llm_service import LLMProvider, LLMService, OpenAIProvider, Question
@@ -311,6 +311,15 @@ def channel(cog):
     return text_channel
 
 
+@pytest.fixture
+def dm(cog, channel):
+    """The direct message channel of user 5."""
+    dm_channel = MagicMock(spec=discord.DMChannel, id=7, guild=None)
+    dm_channel.send.side_effect = channel.send.side_effect
+    cog.bot.get_channel.side_effect = {2: channel, 7: dm_channel}.get
+    return dm_channel
+
+
 def sent_titles(messageable):
     return [call.kwargs["embed"].title for call in messageable.send.await_args_list]
 
@@ -323,11 +332,11 @@ def start(api, service, cog, channel, monkeypatch):
     # Skip the pauses between questions and retries but leave the question timers waiting.
     monkeypatch.setattr("asyncio.sleep", lambda s: pause(0 if s <= 2 else s))
 
-    async def run(*replies, message=None, ctx=None, **options):
+    async def run(*replies, message=None, ctx=None, dm=None, **options):
         api.replies += replies
         ctx = ctx or MagicMock(spec=commands.Context)
         ctx.guild, ctx.channel = channel.guild, channel
-        ctx.author = MagicMock(spec=discord.Member, id=5, roles=[])
+        ctx.author = MagicMock(spec=discord.Member, id=5, roles=[], dm_channel=dm)
         ctx.send.return_value = message or MagicMock(spec=discord.Message, id=99)
         await cog.quiz_start.callback(cog, ctx, "DNS", provider="anthropic", **options)
         return ctx, cog.active_quizzes.get((1, 2))
@@ -335,9 +344,18 @@ def start(api, service, cog, channel, monkeypatch):
     return run
 
 
-def reaction(quiz, option, user_id=5):
+def reaction(quiz, option, user_id=5, channel_id=2):
     emoji = OPTION_EMOJIS[quiz.current_question.options.index(option)]
-    return SimpleNamespace(user_id=user_id, channel_id=2, message_id=quiz.message_id, emoji=emoji)
+    return SimpleNamespace(
+        user_id=user_id, channel_id=channel_id, message_id=quiz.message_id, emoji=emoji
+    )
+
+
+def typed(text, channel, user_id=5, bot=False):
+    author = MagicMock(spec=discord.User, id=user_id, mention=f"<@{user_id}>", bot=bot)
+    return MagicMock(
+        spec=discord.Message, content=text, author=author, channel=channel, guild=channel.guild
+    )
 
 
 TWO_QUESTIONS = TAGGED_QUESTION + "\n\n" + TAGGED_QUESTION.replace("<CORRECT>A", "<CORRECT>B")
@@ -459,6 +477,139 @@ async def test_short_answer_quiz_takes_typed_answers(start, api, cog, channel):
     assert sent_titles(channel) == ["✅ Correct!", "🏁 Quiz Complete!"]
     assert quiz.participants[5].correct_count == 1
     assert quiz.participants[5].wrong_count == 0
+
+
+SHORT_ANSWER = "<QUESTION>Which protocol maps names to addresses?</QUESTION><CORRECT>DNS</CORRECT>"
+
+
+async def test_private_quiz_takes_reactions_in_direct_messages(start, cog, channel, dm, monkeypatch):
+    save = AsyncMock()
+    monkeypatch.setattr("cogs.quiz.record_complete_quiz_result_for_user", save)
+    cog.db_service = MagicMock()
+    ctx, quiz = await start(
+        (200, anthropic_reply(TWO_QUESTIONS)), question_count=2, is_private=True, dm=dm
+    )
+
+    await cog.on_raw_reaction_add(reaction(quiz, "FTP", channel_id=7))
+    await cog.on_raw_reaction_add(reaction(quiz, "DNS", user_id=cog.bot.user.id, channel_id=7))
+    assert quiz.current_question_idx == 0
+    await cog.on_raw_reaction_add(reaction(quiz, "DNS", channel_id=7))
+    await cog.on_raw_reaction_add(reaction(quiz, "ARP", channel_id=7))
+
+    assert sent_titles(dm) == [
+        "❓ Question 1/2",
+        "❌ Incorrect",
+        "✅ Correct!",
+        "❓ Question 2/2",
+        "✅ Correct!",
+        "🏁 Quiz Complete!",
+    ]
+    channel.send.assert_not_awaited()
+    assert cog.active_quizzes == {}
+    # The game still belongs to the server it was started in
+    save.assert_awaited_once()
+    result = save.await_args.kwargs
+    assert (result["user_id"], result["correct"], result["wrong"], result["guild_id"]) == (5, 2, 1, 1)
+
+
+async def test_private_quiz_takes_typed_answers_only_from_its_direct_messages(start, cog, channel, dm):
+    _, quiz = await start(
+        (200, anthropic_reply(SHORT_ANSWER)),
+        question_count=1, question_type="short_answer", is_private=True, dm=dm,
+    )
+    other_dm = MagicMock(spec=discord.DMChannel, id=8, guild=None)
+
+    await cog.on_message(typed("dns", channel, user_id=6))
+    await cog.on_message(typed("dns", other_dm, user_id=6))
+    await cog.on_message(typed("dns", dm, user_id=9, bot=True))
+    await cog.on_message(typed("is it ARP?", dm))
+    assert quiz.participants == {}
+
+    await cog.on_message(typed(" dns ", dm))
+
+    assert quiz.participants[5].correct_count == 1
+    assert sent_titles(dm) == ["❓ Question 1/1", "✅ Correct!", "🏁 Quiz Complete!"]
+    channel.send.assert_not_awaited()
+
+
+async def test_private_quizzes_of_one_player_do_not_mix(start, cog, dm):
+    """Quizzes from two servers share one direct message channel."""
+    ctx, first = await start(
+        (200, anthropic_reply(SHORT_ANSWER)),
+        question_count=1, question_type="short_answer", is_private=True, dm=dm,
+    )
+    questions = [
+        Question(0, "Which protocol syncs clocks?", "NTP"),
+        Question(1, "Which protocol sends files?", "FTP", options=["ARP", "FTP"]),
+    ]
+    second = ActiveQuiz(3, 4, 5, "Protocols", questions, is_private=True)
+    second.state = QuizState.ACTIVE
+    cog.active_quizzes[(3, 4)] = second
+    await cog._send_question(ctx, second)
+
+    await cog.on_message(typed("ntp", dm))
+    assert second.participants[5].correct_count == 1
+    await cog.on_raw_reaction_add(reaction(second, "FTP", channel_id=7))
+
+    assert second.participants[5].correct_count == 2
+    assert first.participants == {}
+    assert cog.active_quizzes == {(1, 2): first}
+    first.timer_task.cancel()
+
+
+async def test_private_quiz_times_out_in_direct_messages(start, cog, channel, dm):
+    cog.quiz_config = cog.quiz_config.model_copy(update={"default_timeout": 1})
+
+    ctx, quiz = await start(
+        (200, anthropic_reply(TAGGED_QUESTION)), question_count=1, is_private=True, dm=dm
+    )
+    await quiz.timer_task
+
+    assert sent_titles(dm) == ["❓ Question 1/1", "⏰ Time's Up!", "🏁 Quiz Complete!"]
+    channel.send.assert_not_awaited()
+    assert cog.active_quizzes == {}
+
+
+async def test_stopped_private_quiz_takes_no_more_answers(start, cog, dm):
+    ctx, quiz = await start(
+        (200, anthropic_reply(TAGGED_QUESTION)), question_count=1, is_private=True, dm=dm
+    )
+
+    await cog.quiz_stop.callback(cog, ctx)
+    await cog.on_raw_reaction_add(reaction(quiz, "DNS", channel_id=7))
+
+    assert quiz.participants == {}
+    assert sent_titles(dm) == ["❓ Question 1/1"]
+    assert ctx.send.await_args.kwargs["embed"].title == "🏁 Quiz Complete!"
+
+
+async def test_private_quiz_moves_to_the_channel_when_direct_messages_are_closed(start, cog, channel, dm):
+    dm.send.side_effect = discord.Forbidden(MagicMock(status=403), "Cannot send messages to this user")
+
+    ctx, quiz = await start(
+        (200, anthropic_reply(TWO_QUESTIONS)), question_count=2, is_private=True, dm=dm
+    )
+    assert ctx.send.await_args.kwargs["embed"].title == "❓ Question 1/2"
+    await cog.on_raw_reaction_add(reaction(quiz, "DNS", channel_id=7))
+    assert quiz.participants == {}
+    await cog.on_raw_reaction_add(reaction(quiz, "DNS"))
+    await cog.on_raw_reaction_add(reaction(quiz, "ARP"))
+
+    assert quiz.participants[5].correct_count == 2
+    assert sent_titles(channel) == ["✅ Correct!", "❓ Question 2/2", "✅ Correct!", "🏁 Quiz Complete!"]
+
+
+async def test_public_quiz_takes_no_answers_from_direct_messages(start, cog, dm):
+    _, quiz = await start(
+        (200, anthropic_reply(SHORT_ANSWER)), question_count=1, question_type="short_answer", dm=dm
+    )
+
+    await cog.on_message(typed("dns", dm))
+
+    assert quiz.participants == {}
+    assert quiz.accepting_answers
+    dm.send.assert_not_awaited()
+    quiz.timer_task.cancel()
 
 
 async def test_stop_during_the_results_does_not_send_them_twice(start, cog, channel):

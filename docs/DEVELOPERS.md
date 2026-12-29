@@ -506,7 +506,7 @@ Users can view their quiz performance statistics with detailed breakdowns:
 @app_commands.describe(user="The user to view stats for (defaults to yourself)")
 async def stats(self, ctx: commands.Context, user: Optional[discord.Member] = None):
     """Show comprehensive statistics about a user's quiz performance."""
-    stats = await self.db_service.get_user_stats(user.id)
+    stats = await get_formatted_user_stats(self.db_service, user.id)
     # Create and send stats visualization
 ```
 

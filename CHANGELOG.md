@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Slash command quizzes ending after 15 minutes without an answer
 - The cleanup of expired quizzes stopping for good when quizzes changed while it ran
 - Short-answer quizzes, which could not be generated; only correct typed answers now count
+- Private `/quiz` games, which ignored every answer sent by direct message
+- Finished games, which were added to a player's totals but never saved for `/stats` and `/history`
+- The first start on an empty database, and on an older one with `last_seen` instead of `last_active`
+- `/trivia stop` just before the next question saving and showing the results twice
 
 ### Changed
 - Moved Gemini calls to the `google-genai` SDK and updated the default models

@@ -12,7 +12,7 @@ A Discord bot that turns any topic into a quiz. It asks a language model for the
 - Three model providers: OpenAI, Anthropic and Google. One API key is enough.
 - Multiple choice, true or false, and short-answer questions, in three difficulty levels.
 - A question is used only if it is complete and its options are different. The bot does not check facts, so a model can still be wrong.
-- 53 tests run in CI. They send the three real provider SDKs to a local test server, so no paid API is called.
+- 69 tests run in CI. They send the three real provider SDKs to a local test server, so no paid API is called.
 - You run it yourself. The old Azure deployment is retired.
 
 ## Architecture
@@ -39,7 +39,7 @@ Running games live in memory only, so a restart ends them. The bot also starts w
 5. It scores the answers:
    - **`/quiz`:** players react or type. The first right answer wins 100 points plus up to 100 for speed. A wrong answer leaves the question open.
    - **`/trivia`:** every player answers once. A right answer earns more when the question is harder and the answer is faster.
-6. The results are shown in the channel and saved in PostgreSQL.
+6. The results are shown in the channel, or by direct message for a private `/quiz`, and saved in PostgreSQL.
 
 If a provider returns no questions, `/trivia` moves to the next one. `/quiz` reports the failure instead.
 
@@ -90,10 +90,10 @@ Other files in `docs/` are older plans and notes. Some describe features that we
 The code is maintained and CI passes (28 December 2026). This repository does not offer a hosted bot to invite.
 
 - **Azure is retired.** The subscription is gone and the deploy no longer starts on a push since 16 May 2026. A manual run stops at its first check, because the repository has no Dockerfile. CI still checks that the Terraform code is valid.
-- **Private `/quiz` games do not work.** Questions arrive by direct message, but answers there are not matched to the game, so every question runs out of time. Private `/trivia` uses a different path.
-- **Totals count too high.** A finished game is added to a player's total points and quiz count twice.
+- **Some older games are missing.** Before a fix in December 2026, a finished game was added to a player's totals, but the game itself was not saved. `/stats` and `/history` cannot show those games.
+- **Three score screens do not work.** `/leaderboard` and `/analytics` always say there is no data, and `/quiz scores` ends in an error. Use `/stats` and `/history`.
 - **Saved preferences are not used.** `/preferences set` stores them, but `/quiz` and `/trivia` do not read them.
-- **Database code is not tested in CI.** CI starts PostgreSQL, but no collected test uses it. The [database scripts](docs/setup.md#tests) must be run by hand.
+- **No test in CI uses PostgreSQL.** Saving a finished game is tested on SQLite instead. The [database scripts](docs/setup.md#tests) must be run by hand.
 - **Custom quizzes are not finished.** `/create_quiz`, `/my_quizzes` and `/quiz_info` call database functions that do not exist yet.
 
 ## License
